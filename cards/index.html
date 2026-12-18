@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Parallax window: cards</title>
+<meta name="claude:search" content="A cover flow of numbered cards inside a 3D parallax window. Swipe a hand in front of the camera to flip the cards left or right, while head tracking and off-axis projection make the screen look like glass into a deep glowing room. Falls back to mouse, touch drag or device tilt when no camera is available. Also called a head-coupled perspective demo or holographic window effect.">
+<style>
+:root{color-scheme:dark;--cy:#39e6ff;--ink:#e6f6ff;--dim:#8fb3c4;--panel:rgba(6,14,22,.82);--line:rgba(57,230,255,.28)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#02060a;color:var(--ink);overflow:hidden;font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+canvas#gl{position:fixed;inset:0;width:100vw;height:100vh;display:block;touch-action:none}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--cy);outline-offset:2px}
+
+#start{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(ellipse at center,rgba(2,10,16,.55),rgba(2,6,10,.92));z-index:20;padding:24px}
+#start .card{max-width:420px;text-align:center}
+#start h1{font-size:clamp(30px,7vw,46px);line-height:1.05;margin:0 0 12px;font-weight:700;letter-spacing:-.01em}
+#start p{color:var(--dim);margin:0 0 22px;font-size:16px}
+#go{display:block;width:100%;min-height:60px;border:0;border-radius:16px;background:var(--cy);color:#001018;font-size:19px;font-weight:700;box-shadow:0 0 40px rgba(57,230,255,.45)}
+#nocam{margin-top:14px;min-height:44px;background:none;border:0;color:var(--dim);text-decoration:underline;font-size:15px}
+#msg{min-height:1.4em;margin-top:10px;color:#ffcf6b;font-size:14px}
+
+#hud{position:fixed;top:calc(10px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));z-index:10;width:min(300px,calc(100vw - 20px));display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+#hudbar{display:flex;gap:8px;align-items:center}
+.pill{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:var(--panel);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);font-size:13px;font-weight:600}
+#tier.rich{color:#ffd76a;border-color:rgba(255,215,106,.45)}
+#tier.eco{color:#7dffb6;border-color:rgba(125,255,182,.45)}
+#drawer{width:100%;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+#drawer[hidden]{display:none}
+.read{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:12px;font-variant-numeric:tabular-nums}
+.read div{background:rgba(57,230,255,.07);border-radius:8px;padding:6px 4px;text-align:center}
+.read b{display:block;font-size:15px;color:var(--ink)}
+.read span{font-size:11px;color:var(--dim)}
+#src{font-size:12px;color:var(--dim);margin:-4px 0 10px}
+label{display:block;font-size:13px;color:var(--dim);margin:8px 0 2px}
+label output{float:right;color:var(--ink);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;height:32px;accent-color:var(--cy)}
+.row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.row button{flex:1 1 120px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:rgba(57,230,255,.1)}
+#tilt[hidden]{display:none}
+
+#pip{position:fixed;right:calc(10px + env(safe-area-inset-right));bottom:calc(10px + env(safe-area-inset-bottom));z-index:9;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+#pipbox{position:relative;width:clamp(110px,22vw,200px);aspect-ratio:4/3;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#000;box-shadow:0 6px 30px rgba(0,0,0,.6)}
+#pipbox[hidden]{display:none}
+#pipbox video,#pipbox canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+#pip[hidden]{display:none}
+#piptog{min-height:36px;font-size:12px}
+
+#toast{position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top));transform:translateX(-50%);z-index:11;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:8px 16px;font-size:13px;opacity:0;transition:opacity .3s;pointer-events:none;max-width:calc(100vw - 32px);text-align:center}
+#toast.on{opacity:1}
+#sig{position:fixed;left:calc(10px + env(safe-area-inset-left));bottom:calc(8px + env(safe-area-inset-bottom));z-index:8;font-size:11px;color:rgba(143,179,196,.6);pointer-events:none}
+@media(prefers-reduced-motion:reduce){#toast{transition:none}}
+</style>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+}}
+</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div id="start">
+  <div class="card">
+    <h1>Swipe the cards with your hand</h1>
+    <p>Wave your hand left or right in front of the camera to flip through the deck. Your head still moves the view. Nothing leaves this device.</p>
+    <button id="go">Start Camera</button>
+    <button id="nocam">Use without camera</button>
+    <div id="msg" role="status"></div>
+  </div>
+</div>
+
+<div id="hud">
+  <div id="hudbar">
+    <button id="tier" class="pill" title="Switch quality tier">Desktop Rich</button>
+    <button id="hudtog" class="pill" aria-expanded="false" aria-controls="drawer">Controls</button>
+  </div>
+  <div id="drawer" hidden>
+    <div class="read">
+      <div><b id="vx">0.0</b><span>X</span></div>
+      <div><b id="vy">0.0</b><span>Y</span></div>
+      <div><b id="vz">0.0</b><span>Z</span></div>
+      <div><b id="vf">0</b><span>FPS</span></div>
+    </div>
+    <div id="src">Tracking: none</div>
+    <div id="hand" style="font-size:12px;color:var(--dim);margin:-6px 0 10px">Hand: not seen</div>
+    <label for="sens">Parallax sensitivity <output id="sensO">1.0</output></label>
+    <input id="sens" type="range" min="0.2" max="3" step="0.05" value="1">
+    <label for="depth">Depth / zoom scale <output id="depthO">1.0</output></label>
+    <input id="depth" type="range" min="0.5" max="2.5" step="0.05" value="1">
+    <label for="smooth">Smoothing <output id="smoothO">0.70</output></label>
+    <input id="smooth" type="range" min="0" max="0.95" step="0.01" value="0.7">
+    <div class="row">
+      <button id="recenter">Recenter</button>
+      <button id="tilt" hidden>Enable tilt</button>
+    </div>
+  </div>
+</div>
+
+<div id="pip" hidden>
+  <div id="pipbox"><video id="vid" playsinline muted autoplay></video><canvas id="ret"></canvas></div>
+  <button id="piptog" class="pill">Hide camera</button>
+</div>
+
+<div id="toast"></div>
+<div id="sig">Built by Claude Duet</div>
+
+<script type="module">
+import * as THREE from 'three';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+
+const MP_VER = '0.10.18';
+const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}/vision_bundle.mjs`;
+const MP_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}/wasm`;
+const HAND_MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const MP_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+/* ---------- device + tiers ---------- */
+const isMobile = (() => {
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  const small = Math.min(innerWidth, innerHeight) < 820;
+  const ua = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+  return (coarse && small) || (ua && small);
+})();
+const TIERS = {
+  rich: {name: 'Desktop Rich', dpr: 2, aa: true, shadows: true, pbr: true, knot: [320, 48], solidDetail: 1,
+         cam: {width: {ideal: 1280}, height: {ideal: 720}, frameRate: {ideal: 60, min: 24}}, inferMs: 0},
+  eco:  {name: 'Mobile Eco', dpr: 1.25, aa: false, shadows: false, pbr: false, knot: [128, 16], solidDetail: 0,
+         cam: {width: {ideal: 480, max: 480}, height: {ideal: 360, max: 360}, frameRate: {ideal: 30, max: 30}}, inferMs: 55}
+};
+let tierKey = isMobile ? 'eco' : 'rich';
+let T = TIERS[tierKey];
+
+/* ---------- settings ---------- */
+const S = {sens: 1, depth: 1, smooth: 0.7};
+for (const k of ['sens', 'depth', 'smooth']) {
+  const el = $(k), out = $(k + 'O');
+  const upd = () => { S[k] = +el.value; out.textContent = (+el.value).toFixed(k === 'smooth' ? 2 : 1); };
+  el.addEventListener('input', upd); upd();
+}
+
+/* ---------- head state ----------
+   raw: normalized offset from neutral (x right, y up), zr = distance ratio (1 = neutral)
+   eye: smoothed position in world units, screen plane at z = 0 */
+const head = {raw: {x: 0, y: 0, zr: 1}, eye: new THREE.Vector3(0, 0, 20), src: 'none'};
+const neutral = {cx: 0.5, cy: 0.5, ipd: 0, set: false};
+
+/* ---------- renderer / scene ---------- */
+let renderer, scene, cam, world = {W: 16, H: 10}, anim = [], knot, pmrem, envTex;
+
+function screenSize() {
+  const a = innerWidth / innerHeight;
+  // larger screen dimension = 16 world units
+  return a >= 1 ? {W: 16, H: 16 / a} : {W: 16 * a, H: 16};
+}
+
+function makeRenderer() {
+  if (renderer) { renderer.dispose(); renderer.forceContextLoss?.(); }
+  // antialias is fixed at context creation, so each tier gets a fresh canvas
+  const c = document.createElement('canvas'); c.id = 'gl';
+  document.getElementById('gl').replaceWith(c);
+  renderer = new THREE.WebGLRenderer({canvas: c, antialias: T.aa, powerPreference: T.aa ? 'high-performance' : 'low-power'});
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, T.dpr));
+  renderer.setSize(innerWidth, innerHeight, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.1;
+  renderer.shadowMap.enabled = T.shadows;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  bindPointer(c);
+}
+
+function matcapTex(base, hi) {
+  const s = 128, cv = document.createElement('canvas'); cv.width = cv.height = s;
+  const g = cv.getContext('2d');
+  const gr = g.createRadialGradient(s * .38, s * .32, s * .04, s * .5, s * .5, s * .52);
+  gr.addColorStop(0, hi); gr.addColorStop(.45, base); gr.addColorStop(1, '#05080c');
+  g.fillStyle = gr; g.fillRect(0, 0, s, s);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+function gridLines(W, H, D, step) {
+  const p = [];
+  const L = (a, b) => p.push(...a, ...b);
+  const x0 = -W / 2, x1 = W / 2, y0 = -H / 2, y1 = H / 2, z0 = 0, z1 = -D;
+  // depth lines along floor, ceiling, walls
+  const nx = Math.max(4, Math.round(W / step)), ny = Math.max(4, Math.round(H / step)), nz = Math.round(D / step);
+  for (let i = 0; i <= nx; i++) { const x = x0 + (W * i) / nx; L([x, y0, z0], [x, y0, z1]); L([x, y1, z0], [x, y1, z1]); L([x, y0, z1], [x, y1, z1]); }
+  for (let j = 0; j <= ny; j++) { const y = y0 + (H * j) / ny; L([x0, y, z0], [x0, y, z1]); L([x1, y, z0], [x1, y, z1]); L([x0, y, z1], [x1, y, z1]); }
+  for (let k = 0; k <= nz; k++) { const z = z0 - (D * k) / nz; L([x0, y0, z], [x1, y0, z]); L([x0, y1, z], [x1, y1, z]); L([x0, y0, z], [x0, y1, z]); L([x1, y0, z], [x1, y1, z]); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); return g;
+}
+
+// 14 solids: [type, fx, fy, z, colour, scale]  fx/fy are fractions of half-width/half-height
+const SOLIDS = [
+  ['ico', -.72,  .55,  -1.2, '#ff3d7f', .70], ['oct',  .70, -.50,  -1.6, '#3dffb0', .65],
+  ['dod',  .55,  .62,  -3.0, '#ffb13d', .85], ['box', -.60, -.58,  -3.4, '#7a5cff', .80],
+  ['ico',  .78,  .05,  -4.5, '#39e6ff', .90], ['oct', -.82,  .02,  -6.0, '#ff6b3d', 1.0],
+  ['dod', -.30,  .70,  -7.5, '#c8ff3d', 1.0], ['box',  .35, -.72,  -8.0, '#ff3dd8', 1.0],
+  ['ico', -.55, -.30,  -9.5, '#3d8bff', 1.2], ['oct',  .52,  .40, -10.5, '#ffe13d', 1.2],
+  ['dod',  .10, -.40, -12.0, '#ff4d4d', 1.3], ['box', -.15,  .45, -13.0, '#3dfff0', 1.2],
+  ['ico',  .65, -.20, -14.2, '#b03dff', 1.4], ['oct', -.70,  .55, -15.0, '#3dff6b', 1.4]
+];
+
+function solidGeo(type, d) {
+  if (type === 'ico') return new THREE.IcosahedronGeometry(1, d ? 0 : 0);
+  if (type === 'oct') return new THREE.OctahedronGeometry(1, 0);
+  if (type === 'dod') return new THREE.DodecahedronGeometry(1, 0);
+  return new THREE.BoxGeometry(1.3, 1.3, 1.3);
+}
+
+function buildScene() {
+  if (scene) scene.traverse(o => { o.geometry?.dispose(); if (o.material) [].concat(o.material).forEach(m => { m.map?.dispose(); m.matcap?.dispose(); m.dispose(); }); });
+  if (envTex) { envTex.dispose(); envTex = null; }
+  if (pmrem) { pmrem.dispose(); pmrem = null; }
+  anim = [];
+  world = screenSize();
+  const {W, H} = world, D = 20;
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color('#02060a');
+  scene.fog = new THREE.Fog('#02060a', 14, 34);
+
+  if (T.pbr) {
+    pmrem = new THREE.PMREMGenerator(renderer);
+    envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
+  }
+
+  // dark room shell (receives shadows in rich tier)
+  const wallMat = T.pbr ? new THREE.MeshStandardMaterial({color: '#03101a', roughness: .9, metalness: 0, envMapIntensity: .15})
+                        : new THREE.MeshBasicMaterial({color: '#030c14'});
+  const plane = (w, h, pos, rot) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), wallMat); m.position.set(...pos); m.rotation.set(...rot); m.receiveShadow = T.shadows; scene.add(m); };
+  plane(W, D, [0, -H / 2, -D / 2], [-Math.PI / 2, 0, 0]);
+  plane(W, D, [0,  H / 2, -D / 2], [ Math.PI / 2, 0, 0]);
+  plane(D, H, [-W / 2, 0, -D / 2], [0,  Math.PI / 2, 0]);
+  plane(D, H, [ W / 2, 0, -D / 2], [0, -Math.PI / 2, 0]);
+  plane(W, H, [0, 0, -D], [0, 0, 0]);
+
+  // glowing cyan grid
+  const grid = new THREE.LineSegments(gridLines(W - .001, H - .001, D, 1.6),
+    new THREE.LineBasicMaterial({color: new THREE.Color(0.22, 0.9, 1.0).multiplyScalar(T.pbr ? 1.6 : 1.2), transparent: true, opacity: .85, blending: THREE.AdditiveBlending, depthWrite: false, fog: true}));
+  scene.add(grid);
+  // bright frame where the glass is
+  const fg = new THREE.EdgesGeometry(new THREE.PlaneGeometry(W - .02, H - .02));
+  scene.add(new THREE.LineSegments(fg, new THREE.LineBasicMaterial({color: '#7ff3ff'})));
+
+  // lights
+  scene.add(new THREE.AmbientLight('#335566', T.pbr ? .35 : .9));
+  const key = new THREE.DirectionalLight('#ffffff', T.pbr ? 2.2 : 1.4);
+  key.position.set(W * .3, H * .6, 6); key.target.position.set(0, 0, -8); scene.add(key, key.target);
+  if (T.shadows) {
+    key.castShadow = true; key.shadow.mapSize.set(2048, 2048);
+    Object.assign(key.shadow.camera, {left: -W, right: W, top: H, bottom: -H, near: .5, far: 40}); key.shadow.bias = -0.0006;
+  }
+  if (T.pbr) {
+    const cyan = new THREE.PointLight('#39e6ff', 40, 30, 2); cyan.position.set(-W * .4, -H * .3, -10); scene.add(cyan);
+    const mag = new THREE.PointLight('#ff3dd8', 25, 25, 2); mag.position.set(W * .4, H * .35, -4); scene.add(mag);
+  }
+
+  buildDeck();
+
+  cam = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, .05, 100);
+  cam.matrixAutoUpdate = true;
+}
+
+/* ---------- card deck (cover flow) ---------- */
+const N_CARDS = 21;
+let cards = [], deck = {cur: 10, shown: 10, w: 1, h: 1};
+function cardTex(i) {
+  const w = 320, h = 448, cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const g = cv.getContext('2d'), hue = (i * 360 / N_CARDS + 190) % 360;
+  const r = 28;
+  g.beginPath(); g.moveTo(r, 0); g.arcTo(w, 0, w, h, r); g.arcTo(w, h, 0, h, r); g.arcTo(0, h, 0, 0, r); g.arcTo(0, 0, w, 0, r); g.closePath();
+  const gr = g.createLinearGradient(0, 0, w, h);
+  gr.addColorStop(0, `hsl(${hue},85%,62%)`); gr.addColorStop(1, `hsl(${(hue + 40) % 360},80%,28%)`);
+  g.fillStyle = gr; g.fill();
+  g.lineWidth = 10; g.strokeStyle = 'rgba(255,255,255,.85)'; g.stroke();
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = '700 190px system-ui, -apple-system, sans-serif';
+  g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 18; g.fillText(String(i + 1), w / 2, h / 2 + 8);
+  g.shadowBlur = 0; g.font = '700 44px system-ui, -apple-system, sans-serif';
+  g.fillText(String(i + 1), 44, 48); g.save(); g.translate(w - 44, h - 48); g.rotate(Math.PI); g.fillText(String(i + 1), 0, 0); g.restore();
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = T.aa ? 8 : 2; return t;
+}
+function buildDeck() {
+  const {W, H} = world;
+  deck.h = Math.min(H * .5, W * .62 / .7); deck.w = deck.h * .7;
+  cards = [];
+  const geo = new THREE.PlaneGeometry(deck.w, deck.h);
+  for (let i = 0; i < N_CARDS; i++) {
+    const map = cardTex(i);
+    const front = T.pbr ? new THREE.MeshStandardMaterial({map, roughness: .35, metalness: .05, side: THREE.DoubleSide, transparent: true})
+                        : new THREE.MeshBasicMaterial({map, side: THREE.DoubleSide, transparent: true});
+    const m = new THREE.Mesh(geo, front);
+    m.castShadow = T.shadows;
+    scene.add(m); cards.push(m);
+    // soft reflection on the floor
+    const refl = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({map, transparent: true, opacity: .16, side: THREE.DoubleSide, depthWrite: false}));
+    refl.scale.y = -1; m.userData.refl = refl; scene.add(refl);
+  }
+  layoutDeck(true);
+}
+function layoutDeck(snap) {
+  const {H} = world, w = deck.w, floorY = -H / 2, cy = floorY + deck.h / 2 + H * .08;
+  for (let i = 0; i < cards.length; i++) {
+    const o = i - deck.shown, a = Math.abs(o), sg = Math.sign(o), t = Math.min(a, 1);
+    const x = a < 1 ? o * w * .95 : sg * (w * .95 + (a - 1) * w * .32);
+    const z = -4 - t * 2.2 - Math.max(0, a - 1) * .35;
+    const ry = -sg * t * 1.05;
+    const c = cards[i];
+    c.position.set(x, cy, z); c.rotation.set(0, ry, 0);
+    c.renderOrder = 100 - Math.round(a * 4);
+    c.material.opacity = a > 7 ? Math.max(0, 1 - (a - 7)) : 1;
+    c.visible = a < 8.5;
+    const r = c.userData.refl;
+    r.position.set(x, 2 * floorY - cy, z); r.rotation.set(0, ry, 0); r.visible = c.visible;
+    r.material.opacity = .16 * c.material.opacity;
+  }
+}
+function flip(dir) {
+  const n = clamp(deck.cur + dir, 0, N_CARDS - 1);
+  if (n === deck.cur) { toast(dir > 0 ? 'Last card' : 'First card', 900); return; }
+  deck.cur = n;
+  $('hand').textContent = `Card ${n + 1} of ${N_CARDS}`;
+}
+
+/* ---------- off-axis projection ----------
+   Screen rectangle fixed at z = 0, spanning [-W/2, W/2] x [-H/2, H/2].
+   Eye at (ex, ey, ez), ez > 0, looking straight down -z. Frustum is asymmetric. */
+function applyOffAxis(e) {
+  const {W, H} = world, n = .05, f = 100;
+  const k = n / e.z;
+  const l = (-W / 2 - e.x) * k, r = (W / 2 - e.x) * k;
+  const b = (-H / 2 - e.y) * k, t = (H / 2 - e.y) * k;
+  cam.position.copy(e);
+  cam.quaternion.identity();
+  cam.near = n; cam.far = f;
+  cam.projectionMatrix.makePerspective(l, r, t, b, n, f);
+  cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+}
+
+/* ---------- head → eye ---------- */
+function targetEye() {
+  const {W} = world;
+  const baseZ = W * 1.5 * S.depth;            // neutral viewing distance in world units
+  const z = clamp(baseZ * head.raw.zr, W * .35, W * 5);
+  // a webcam frame is ~1.1x the viewing distance wide; scale offsets by distance like the real geometry
+  const span = 1.1 * z * S.sens;
+  return new THREE.Vector3(clamp(head.raw.x * span, -W * 1.6, W * 1.6), clamp(head.raw.y * span * .75, -W * 1.2, W * 1.2), z);
+}
+
+/* ---------- camera tracking ---------- */
+let hands = null, tick = 0, lastHand = null, handHist = [], swipeAt = 0;
+let landmarker = null, stream = null, lastVideoTime = -1, lastInfer = 0, lastFace = null, inferBusy = false;
+const vid = $('vid'), ret = $('ret');
+
+async function loadLandmarker() {
+  if (landmarker) return landmarker;
+  const mp = await import(MP_URL);
+  const files = await mp.FilesetResolver.forVisionTasks(MP_WASM);
+  const opts = d => ({baseOptions: {modelAssetPath: MP_MODEL, delegate: d}, runningMode: 'VIDEO', numFaces: 1,
+                      outputFaceBlendshapes: false, outputFacialTransformationMatrixes: false});
+  try { landmarker = await mp.FaceLandmarker.createFromOptions(files, opts('GPU')); }
+  catch { landmarker = await mp.FaceLandmarker.createFromOptions(files, opts('CPU')); }
+  const hopts = d => ({baseOptions: {modelAssetPath: HAND_MODEL, delegate: d}, runningMode: 'VIDEO', numHands: 1,
+                       minHandDetectionConfidence: .5, minHandPresenceConfidence: .5, minTrackingConfidence: .5});
+  try { hands = await mp.HandLandmarker.createFromOptions(files, hopts('GPU')); }
+  catch { hands = await mp.HandLandmarker.createFromOptions(files, hopts('CPU')); }
+  return landmarker;
+}
+
+async function openCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'user', ...T.cam}, audio: false});
+  vid.srcObject = stream;
+  await vid.play().catch(() => {});
+  await new Promise(r => vid.readyState >= 2 ? r() : vid.addEventListener('loadeddata', r, {once: true}));
+  ret.width = vid.videoWidth; ret.height = vid.videoHeight;
+}
+
+async function startCamera() {
+  const msg = $('msg');
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error(location.protocol === 'https:' || location.hostname === 'localhost' ? 'This browser has no camera access.' : 'Camera needs an https link (or localhost).');
+  msg.textContent = 'Opening camera…';
+  await openCamera();
+  msg.textContent = 'Loading face tracker…';
+  await loadLandmarker();
+  head.src = 'camera';
+  neutral.set = false;
+  $('pip').hidden = false;
+  inferLoop();
+}
+
+function inferLoop() {
+  if (head.src !== 'camera') return;
+  const now = performance.now();
+  const due = now - lastInfer >= T.inferMs;
+  if (due && !inferBusy && vid.readyState >= 2 && vid.currentTime !== lastVideoTime) {
+    inferBusy = true; lastVideoTime = vid.currentTime; lastInfer = now;
+    try {
+      // hands every tick (a swipe is quick), face every 2nd tick (or 3rd on Eco)
+      const hr = hands.detectForVideo(vid, now);
+      handleHand(hr.landmarks?.[0] || null, now);
+      if (tick++ % (T.inferMs ? 3 : 2) === 0) {
+        const res = landmarker.detectForVideo(vid, now + .5);
+        handleFace(res.faceLandmarks?.[0] || null);
+      }
+    } catch (e) { console.warn(e); }
+    inferBusy = false;
+  }
+  // decoupled from render: eco runs on a timer at ~18 fps, rich follows new video frames
+  if (T.inferMs) setTimeout(inferLoop, Math.max(8, T.inferMs - (performance.now() - now)));
+  else if (vid.requestVideoFrameCallback) vid.requestVideoFrameCallback(inferLoop);
+  else requestAnimationFrame(inferLoop);
+}
+
+function handleFace(lm) {
+  lastFace = lm;
+  drawReticle(lm);
+  if (!lm) return;
+  const vw = vid.videoWidth, vh = vid.videoHeight;
+  // iris centres (468, 473) when present, else eye corners
+  const L = lm[468] || lm[33], R = lm[473] || lm[263];
+  const cx = (L.x + R.x) / 2, cy = (L.y + R.y) / 2;
+  const ipd = Math.hypot((L.x - R.x) * vw, (L.y - R.y) * vh) / vw; // fraction of frame width
+  if (!neutral.set) { neutral.cx = cx; neutral.cy = cy; neutral.ipd = ipd; neutral.set = true; toast('Neutral position set'); }
+  // mirror X: the camera image is flipped, so moving right lowers cx; eye should move right
+  head.raw.x = -(cx - neutral.cx);
+  head.raw.y = -(cy - neutral.cy);
+  head.raw.zr = clamp(neutral.ipd / Math.max(ipd, 1e-4), .3, 3);
+}
+
+/* ---------- hand swipe ----------
+   Palm centre in mirrored image space (0 = your left, 1 = your right). A move of more than about a fifth
+   of the frame within 320 ms counts as a swipe. Hand moves right = cards move right = previous card. */
+function handleHand(lm, now) {
+  lastHand = lm;
+  if (!lm) { handHist.length = 0; if (performance.now() - swipeAt > 900) $('hand').textContent = `Hand: not seen · card ${deck.cur + 1}`; return; }
+  const px = 1 - (lm[0].x + lm[5].x + lm[17].x) / 3;
+  handHist.push({t: now, x: px});
+  while (handHist.length && now - handHist[0].t > 320) handHist.shift();
+  if (now - swipeAt < 550 || handHist.length < 3) return;
+  const dx = px - handHist[0].x;
+  if (Math.abs(dx) > .2) {
+    swipeAt = now; handHist.length = 0;
+    flip(dx > 0 ? -1 : 1);
+    toast(dx > 0 ? 'Swipe right' : 'Swipe left', 700);
+  }
+}
+
+function drawReticle(lm) {
+  const g = ret.getContext('2d'), w = ret.width, h = ret.height;
+  g.clearRect(0, 0, w, h);
+  if (!lm && lastHand) { g.fillStyle = 'rgba(255,215,106,.95)'; for (const p of lastHand) { g.beginPath(); g.arc(p.x * w, p.y * h, Math.max(2, w / 110), 0, 6.283); g.fill(); } }
+  if (!lm) { g.fillStyle = 'rgba(255,90,90,.85)'; g.font = `${Math.round(h / 9)}px system-ui`; g.save(); g.scale(-1, 1); g.fillText('No face', -w + 8, h - 10); g.restore(); return; }
+  let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
+  for (let i = 0; i < lm.length; i += 6) { const p = lm[i]; x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+  g.strokeStyle = 'rgba(57,230,255,.9)'; g.lineWidth = Math.max(1.5, w / 160);
+  const bx = x0 * w, by = y0 * h, bw = (x1 - x0) * w, bh = (y1 - y0) * h, c = Math.min(bw, bh) * .22;
+  g.beginPath();
+  for (const [sx, sy, dx, dy] of [[bx, by, 1, 1], [bx + bw, by, -1, 1], [bx, by + bh, 1, -1], [bx + bw, by + bh, -1, -1]]) { g.moveTo(sx + dx * c, sy); g.lineTo(sx, sy); g.lineTo(sx, sy + dy * c); }
+  g.stroke();
+  const L = lm[468] || lm[33], R = lm[473] || lm[263];
+  const mx = (L.x + R.x) / 2 * w, my = (L.y + R.y) / 2 * h;
+  if (lastHand) { g.fillStyle = 'rgba(255,215,106,.95)'; for (const p of lastHand) { g.beginPath(); g.arc(p.x * w, p.y * h, Math.max(2, w / 110), 0, 6.283); g.fill(); } }
+  g.beginPath(); g.arc(mx, my, w / 50, 0, 6.283); g.moveTo(mx - w / 25, my); g.lineTo(mx + w / 25, my); g.moveTo(mx, my - w / 25); g.lineTo(mx, my + w / 25); g.stroke();
+}
+
+/* ---------- fallbacks: mouse, touch drag, gyro ---------- */
+const drag = {on: false, sx: 0, sy: 0, bx: 0, by: 0, x: 0, y: 0};
+let gyro = null, gyroBase = null;
+
+function bindPointer(c) {
+  c.addEventListener('pointermove', e => {
+    if (head.src === 'mouse') { head.raw.x = (e.clientX / innerWidth - .5) * .5; head.raw.y = -(e.clientY / innerHeight - .5) * .5; }
+    if (head.src === 'touch' && drag.on && false) {
+      drag.x = clamp(drag.bx + (e.clientX - drag.sx) / innerWidth * .8, -.5, .5);
+      drag.y = clamp(drag.by - (e.clientY - drag.sy) / innerHeight * .8, -.5, .5);
+      head.raw.x = drag.x; head.raw.y = drag.y;
+    }
+  });
+  let sw = null;
+  c.addEventListener('pointerdown', e => { sw = {x: e.clientX, t: performance.now()}; });
+  c.addEventListener('pointerup', e => {
+    if (!sw) return; const dx = e.clientX - sw.x, dt = performance.now() - sw.t; sw = null;
+    if (Math.abs(dx) > Math.min(60, innerWidth * .12) && dt < 700) flip(dx > 0 ? -1 : 1);
+  });
+  c.addEventListener('pointerdown', e => {
+    if (head.src === 'touch' && false) { drag.on = true; drag.sx = e.clientX; drag.sy = e.clientY; drag.bx = drag.x; drag.by = drag.y; c.setPointerCapture?.(e.pointerId); }
+  });
+  const up = () => { drag.on = false; };
+  c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
+  let wheelAt = 0;
+  c.addEventListener('wheel', e => { const t = performance.now(); const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY; if (t - wheelAt > 220 && Math.abs(d) > 8) { wheelAt = t; flip(d > 0 ? 1 : -1); } }, {passive: true});
+}
+
+function onOrient(e) {
+  if (e.beta == null) return;
+  if (!gyroBase) gyroBase = {b: e.beta, g: e.gamma};
+  gyro = e;
+  if (head.src === 'gyro') {
+    head.raw.x = clamp((e.gamma - gyroBase.g) / 60, -.5, .5);
+    head.raw.y = clamp((e.beta - gyroBase.b) / 60, -.5, .5);
+  }
+}
+
+async function enableTilt() {
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      const p = await DeviceOrientationEvent.requestPermission();
+      if (p !== 'granted') throw new Error('denied');
+    }
+    addEventListener('deviceorientation', onOrient);
+    setTimeout(() => {
+      if (gyro) { head.src = 'gyro'; gyroBase = null; $('tilt').hidden = true; toast('Tilt your phone to look around'); }
+      else toast('No tilt sensor here, drag instead');
+    }, 600);
+  } catch { toast('Tilt not allowed, drag instead'); }
+}
+
+function startFallback(reason) {
+  head.src = isMobile || matchMedia('(pointer: coarse)').matches ? 'touch' : 'mouse';
+  head.raw = {x: 0, y: 0, zr: 1};
+  if (head.src === 'touch' && typeof DeviceOrientationEvent !== 'undefined') $('tilt').hidden = false;
+  toast(reason ? `${reason} Swipe the screen to flip cards.` : `Swipe the screen${head.src === 'mouse' ? ', use arrow keys or scroll' : ''} to flip cards.`, 4200);
+}
+
+/* ---------- recenter ---------- */
+function recenter() {
+  if (head.src === 'camera') { neutral.set = false; if (lastFace) handleFace(lastFace); else toast('Look at the screen to set neutral'); }
+  else if (head.src === 'gyro') { gyroBase = gyro ? {b: gyro.beta, g: gyro.gamma} : null; head.raw = {x: 0, y: 0, zr: 1}; toast('Neutral position set'); }
+  else { drag.x = drag.y = 0; head.raw = {x: 0, y: 0, zr: 1}; toast('Neutral position set'); }
+}
+$('recenter').onclick = recenter;
+addEventListener('keydown', e => { if (e.code === 'ArrowRight') flip(1); if (e.code === 'ArrowLeft') flip(-1); });
+addEventListener('keydown', e => { if (e.code === 'Space' && !(e.target instanceof HTMLInputElement)) { e.preventDefault(); recenter(); } });
+let lastTap = 0;
+addEventListener('touchend', e => {
+  if (e.target.closest?.('#hud,#pip,#start')) return;
+  const t = performance.now(); if (t - lastTap < 300) { recenter(); lastTap = 0; } else lastTap = t;
+}, {passive: true});
+// block pinch zoom and double-tap zoom (iOS)
+for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, e => e.preventDefault());
+document.addEventListener('touchmove', e => { if (e.touches.length > 1 || !e.target.closest?.('input')) e.preventDefault(); }, {passive: false});
+
+/* ---------- UI ---------- */
+function toast(t, ms = 2200) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), ms); }
+function setHud(open) { $('drawer').hidden = !open; $('hudtog').setAttribute('aria-expanded', open); $('hudtog').textContent = open ? 'Close' : 'Controls'; }
+setHud(!isMobile);
+$('hudtog').onclick = () => setHud($('drawer').hidden);
+$('tilt').onclick = enableTilt;
+$('piptog').onclick = () => { const b = $('pipbox'); b.hidden = !b.hidden; $('piptog').textContent = b.hidden ? 'Show camera' : 'Hide camera'; };
+
+function paintTier() { const b = $('tier'); b.textContent = T.name; b.className = 'pill ' + tierKey; }
+$('tier').onclick = async () => {
+  tierKey = tierKey === 'rich' ? 'eco' : 'rich'; T = TIERS[tierKey];
+  makeRenderer(); buildScene(); paintTier(); toast(T.name);
+  if (head.src === 'camera') { try { await openCamera(); } catch (e) { console.warn(e); } }
+};
+
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  try { await startCamera(); $('start').remove(); toast('Wave your hand left or right to flip cards.', 3500); }
+  catch (e) {
+    console.warn(e);
+    const why = e?.name === 'NotAllowedError' ? 'Camera permission was blocked.' : e?.name === 'NotFoundError' ? 'No camera found.' : (e?.message || 'Camera unavailable.');
+    $('start').remove(); head.src = 'none'; startFallback(why);
+  }
+};
+$('nocam').onclick = () => {
+  $('start').remove(); startFallback('');
+  if (isMobile) enableTilt(); // still inside the tap, so iOS can show its motion prompt
+};
+
+addEventListener('resize', () => {
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, T.dpr));
+  renderer.setSize(innerWidth, innerHeight, false);
+  const s = screenSize();
+  if (Math.abs(s.W - world.W) > .01 || Math.abs(s.H - world.H) > .01) buildScene();
+});
+
+/* ---------- loop ---------- */
+let fpsN = 0, fpsT = performance.now(), last = performance.now();
+const clock = new THREE.Clock();
+function frame() {
+  requestAnimationFrame(frame);
+  const now = performance.now(), dt = Math.min(.1, (now - last) / 1000); last = now;
+  // frame-rate-independent EMA: smoothing 0 = raw, 0.95 = very smooth
+  const a = 1 - Math.pow(S.smooth, dt * 60);
+  if (head.src === 'none' || head.src === 'touch') { const t = clock.elapsedTime; head.raw.x = Math.sin(t * .35) * .18; head.raw.y = Math.sin(t * .23) * .08; head.raw.zr = 1; }
+  head.eye.lerp(targetEye(), a);
+  applyOffAxis(head.eye);
+
+  const t = clock.getElapsedTime();
+  const k = 1 - Math.pow(.0009, dt);           // ease toward the chosen card
+  if (Math.abs(deck.cur - deck.shown) > .0005) { deck.shown += (deck.cur - deck.shown) * k; layoutDeck(); }
+  renderer.render(scene, cam);
+
+  fpsN++;
+  if (now - fpsT >= 500) {
+    $('vf').textContent = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now;
+    $('vx').textContent = head.eye.x.toFixed(1); $('vy').textContent = head.eye.y.toFixed(1); $('vz').textContent = head.eye.z.toFixed(1);
+    $('src').textContent = 'Tracking: ' + ({camera: 'camera (head)', mouse: 'mouse', touch: 'touch drag', gyro: 'device tilt', none: 'idle preview'})[head.src];
+  }
+}
+
+makeRenderer(); buildScene(); paintTier();
+head.eye.copy(targetEye());
+frame();
+window.__pw = {head, world, get cam() { return cam; }, applyOffAxis, targetEye, TIERS, get tier() { return tierKey; }};
+</script>
+</body>
+</html>
